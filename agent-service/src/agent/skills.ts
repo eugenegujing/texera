@@ -26,6 +26,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createLogger } from "../logger";
+import { getDocsPages } from "./docs-pages";
 
 export interface Skill {
   /** What the agent loads the skill by. The same as the name of the skill's folder. */
@@ -237,6 +238,19 @@ export function getSkills(): readonly Skill[] {
     shippedSkills = skills;
   }
   return shippedSkills;
+}
+
+/** The skill that sends the model to the `read_doc` tool. */
+const DOCS_SKILL_NAME = "texera-docs";
+
+/**
+ * The skills an agent offers: the shipped ones, without texera-docs when the documentation could
+ * not be loaded. The agent then has no `read_doc` tool, and that skill is a guide to it. The system
+ * prompt and `load_skill` both take their skills from here, so they name the same ones.
+ */
+export function getOfferedSkills(): readonly Skill[] {
+  const skills = getSkills();
+  return getDocsPages() ? skills : skills.filter(skill => skill.name !== DOCS_SKILL_NAME);
 }
 
 /**

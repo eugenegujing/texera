@@ -22,7 +22,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { _resetSkillsForTests, getSkills, loadSkills, parseSkill } from "./skills";
+import { _resetDocsPagesForTests } from "./docs-pages";
+import { _resetSkillsForTests, getOfferedSkills, getSkills, loadSkills, parseSkill } from "./skills";
 
 /** A SKILL.md with the given frontmatter lines and body. */
 const skillFile = (frontmatter: string[], body = "# Guide\n\nDo it this way.\n"): string =>
@@ -562,16 +563,22 @@ describe("the shipped skills", () => {
     return lines.slice(lines.indexOf("### Important Rules") + 1).filter(line => line !== "");
   };
 
-  test("are the Python and R UDF guides, all valid", () => {
+  test("are the Python and R UDF guides and the guide to the documentation, all valid", () => {
+    // The one test that names every shipped skill: a new skill is added here.
     expect(problems).toEqual([]);
-    expect(skills.map(skill => skill.name)).toEqual(["python-udf", "r-udf"]);
+    expect(skills.map(skill => skill.name)).toEqual(["python-udf", "r-udf", "texera-docs"]);
   });
 
   test("each say in one line what they cover and when to load them", () => {
     for (const skill of skills) {
       expect(skill.description).not.toContain("\n");
-      expect(skill.description).toMatch(/^How to write the code of an? (Python|R) UDF operator/);
-      expect(skill.description).toMatch(/ Load it before you write or change an? (Python|R) UDF's code\.$/);
+      // What it covers, then a last sentence that says when to load it.
+      expect(skill.description).toMatch(/^[A-Z].+\. Load it (before|when) [^.]+\.$/);
+    }
+    for (const name of ["python-udf", "r-udf"]) {
+      const description = skills.find(skill => skill.name === name)!.description;
+      expect(description).toMatch(/^How to write the code of an? (Python|R) UDF operator/);
+      expect(description).toMatch(/ Load it before you write or change an? (Python|R) UDF's code\.$/);
     }
   });
 
@@ -732,7 +739,7 @@ describe("getSkills", () => {
 
   test("gives the shipped skills", () => {
     expect(getSkills()).toEqual(loadSkills(SHIPPED_SKILLS_DIR).skills);
-    expect(getSkills().map(skill => skill.name)).toEqual(["python-udf", "r-udf"]);
+    expect(getSkills().length).toBeGreaterThan(0);
   });
 
   test("reads the folder once, so every agent in the process gets the same list", () => {
@@ -795,5 +802,52 @@ describe("getSkills", () => {
     expect(getSkills()).toEqual([]);
     expect(log.warned).toHaveLength(1);
     expect(log.warned[0]).toStartWith(`Cannot read the skills directory ${join(dir, "missing")}: `);
+  });
+});
+
+describe("getOfferedSkills", () => {
+  let dir: string;
+
+  const quietLog = { warn: () => {}, info: () => {} };
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "texera-skills-"));
+    // A documentation of one page, so the tests do not depend on TEXERA_DOCS_DIR of the machine.
+    mkdirSync(join(dir, "docs"));
+    writeFileSync(join(dir, "docs", "overview.md"), "# Overview\nWhat Texera is.", "utf8");
+    _resetDocsPagesForTests(join(dir, "docs"), quietLog);
+  });
+
+  afterEach(() => {
+    // Back to the shipped skills and to the documentation of TEXERA_DOCS_DIR.
+    _resetSkillsForTests();
+    _resetDocsPagesForTests();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** Makes the documentation fail to load, as when its folder is not there. */
+  const loseDocumentation = () => _resetDocsPagesForTests(join(dir, "no-docs"), quietLog);
+
+  test("gives every shipped skill when the documentation is loaded", () => {
+    expect(getOfferedSkills()).toEqual([...getSkills()]);
+    expect(getOfferedSkills().map(skill => skill.name)).toContain("texera-docs");
+  });
+
+  test("leaves texera-docs out, and nothing else, when the documentation cannot be loaded", () => {
+    // That skill is a guide to read_doc, a tool the agent then does not have.
+    loseDocumentation();
+    expect(getSkills().map(skill => skill.name)).toContain("texera-docs");
+    expect(getOfferedSkills()).toEqual(getSkills().filter(skill => skill.name !== "texera-docs"));
+    expect(getOfferedSkills().length).toBe(getSkills().length - 1);
+  });
+
+  test("gives no skill when texera-docs is the only one and the documentation cannot be loaded", () => {
+    mkdirSync(join(dir, "texera-docs"));
+    writeFileSync(join(dir, "texera-docs", "SKILL.md"), skillFile(["name: texera-docs", "description: d"]), "utf8");
+    _resetSkillsForTests(dir, quietLog);
+    expect(getOfferedSkills().map(skill => skill.name)).toEqual(["texera-docs"]);
+    loseDocumentation();
+    // With none left the agent has no load_skill tool and its prompt no Skills section.
+    expect(getOfferedSkills()).toEqual([]);
   });
 });
